@@ -13,6 +13,7 @@ require "io/event"
 
 require "console"
 require "resolv"
+require_relative "resolv_macos_extension"
 
 module Async
 	# Handles scheduling of fibers. Implements the fiber scheduler interface.
@@ -258,7 +259,7 @@ module Async
 			hostname = hostname.split("%", 2).first
 			::Resolv.getaddresses(hostname)
 		end
-		
+
 		if IO.method_defined?(:timeout)
 			private def get_timeout(io)
 				io.timeout
