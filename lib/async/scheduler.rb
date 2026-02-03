@@ -256,7 +256,44 @@ module Async
 			# On some platforms, hostnames may contain a device-specific suffix (e.g. %en0). We need to strip this before resolving.
 			# See <https://github.com/socketry/async/issues/180> for more details.
 			hostname = hostname.split("%", 2).first
-			::Resolv.getaddresses(hostname)
+
+			# Run blocking getaddrinfo in a thread to avoid blocking the scheduler.
+			# Socket.getaddrinfo respects system DNS configuration, including
+			# macOS's /etc/resolver/ custom DNS settings (used by puma-dev).
+			# This approach is consistent with how async handles other blocking
+			# syscalls (e.g., io_select).
+			thread = Thread.new do
+				Thread.current.report_on_exception = false
+
+				begin
+					addresses = []
+
+					# Try IPv4
+					begin
+						ipv4_results = Socket.getaddrinfo(hostname, nil, Socket::AF_INET, :STREAM)
+						addresses.concat(ipv4_results.map { |addr| addr[3] })
+					rescue SocketError
+						# IPv4 resolution failed, continue to try IPv6
+					end
+
+					# Try IPv6
+					begin
+						ipv6_results = Socket.getaddrinfo(hostname, nil, Socket::AF_INET6, :STREAM)
+						addresses.concat(ipv6_results.map { |addr| addr[3] })
+					rescue SocketError
+						# IPv6 resolution failed
+					end
+
+					# Fall back to Resolv if system resolver returns no results
+					addresses = ::Resolv.getaddresses(hostname) if addresses.empty?
+					addresses.uniq
+				rescue => e
+					# If system resolution fails entirely, fall back to Resolv for backward compatibility
+					::Resolv.getaddresses(hostname)
+				end
+			end
+
+			thread.value
 		end
 		
 		if IO.method_defined?(:timeout)
